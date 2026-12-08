@@ -1,7 +1,7 @@
 {
   "name": "asd-ste100-ko",
   "description": "모호한 한국어 글을 ASD-STE100 원칙에 따라 오해 없이 읽히도록 다시 쓰는 스킬",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": { "name": "dudrhks" },
   "repository": "https://github.com/dudrhks/asd-ste100-ko-skill",
   "license": "MIT"
