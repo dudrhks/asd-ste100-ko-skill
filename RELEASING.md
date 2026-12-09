@@ -23,7 +23,7 @@
 배포한 커밋에는 `v0.3.0` 같은 태그를 붙입니다.
 
 1. `SKILL.md`를 고칩니다.
-2. 규칙을 바꿨으면 `evals/cases.md`의 사례로 스킬을 쓴 결과를 검증합니다. 결과를 `evals/results-날짜-버전.md`에 씁니다. 수 버전만 올릴 때는 이 단계를 건너뜁니다.
+2. 규칙을 바꿨으면 바뀐 행동을 확인할 입력과 판정 기준을 `evals/cases.md`에 적습니다.
 3. `CHANGELOG.md`의 맨 위에 새 버전 항목을 씁니다. 스크립트는 맨 위 항목의 버전이 새 버전과 같은지 확인합니다.
 4. 버전을 올립니다.
 
@@ -31,10 +31,10 @@
    python3 scripts/release.py 0.3.0
    ```
 
-5. 스크립트가 출력한 명령으로 커밋하고, 태그를 붙이고, 푸시하고, GitHub 릴리스를 만듭니다.
+5. 배포 후보를 커밋합니다. 규칙을 바꿨으면 이 커밋에서 평가 사례를 실행합니다. 입력, 실제 출력, 판정과 커밋 해시를 `evals/results-날짜-버전.md`에 기록하거나 링크합니다. 평가 뒤 스킬 지침이나 검사기를 고쳤으면 새 커밋에서 다시 확인합니다.
+6. 평가 기록을 커밋한 뒤 태그를 붙이고 배포합니다.
 
    ```bash
-   git add -A && git commit -m "release: 0.3.0"
    git tag v0.3.0
    git push origin main --tags
    notes="$(python3 scripts/release.py --notes 0.3.0)" && gh release create v0.3.0 --title v0.3.0 --notes "$notes"
