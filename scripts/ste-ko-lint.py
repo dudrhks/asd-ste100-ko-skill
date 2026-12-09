@@ -43,6 +43,11 @@ CALLOUT = re.compile(r"^\[![A-Za-z]+\]\s*")
 QUOTE_MARKER = re.compile(r"^\s*(?:>\s?)+")
 FRONT_MATTER_KEY = re.compile(r"^[A-Za-z_][\w-]*\s*:")
 INLINE_CODE = re.compile(r"``.+?``|`[^`\n]+`")
+TEMPLATE_VARIABLE = re.compile(r"\{\{[^{}\n]+\}\}")
+# 입력하거나 복사할 문자열만 보호한다. 서술을 인용한 문장은 계속 검사한다.
+LITERAL_ARGUMENT = re.compile(
+    r"""(?:"[^"\n]*"|'[^'\n]*'|“[^”\n]*”|‘[^’\n]*’)"""
+    r"(?=\s*(?:(?:이?라고|을|를)\s*)?(?:그대로\s*)?(?:입력|붙여넣|붙여\s+넣|복사))")
 LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 FOOTNOTE_REF = re.compile(r"\[\^[^\]]+\]")
 LINE_BREAK_TAG = re.compile(r"<br\s*/?>", re.IGNORECASE)
@@ -58,7 +63,7 @@ ABBREVIATIONS = {"e.g", "i.e", "vs", "no", "cf", "fig", "ex", "approx"}
 QUOTE_PARTICLE = re.compile(r"^(?:이?라[는고]|하고|처럼|같은|와 같은)")
 INSTRUCTION_END = re.compile(
     r"(?:세요|십시오|하시오|마시오|으시오|줘|해라|(?<!사)하라|으라|르라|말라|마라|"
-    r"가라|쓰라|야 한다|야 합니다|야 함|바랍니다|바란다|합시다)$")
+    r"가라|쓰라|[아어여]라|야 한다|야 합니다|야 함|바랍니다|바란다|합시다)$")
 
 PASSIVE_STEMS = (
     "되어|(?<!선)보여|쓰여|씌어|나뉘어|잊혀|불리워|찢겨|놓여|짜여|바뀌어|읽혀|"
@@ -128,6 +133,11 @@ def paragraphs(text):
             if closing and closing.group(1)[0] == fence[0] and len(closing.group(1)) >= fence[1]:
                 fence = None
             continue
+        if in_comment:
+            if "-->" not in line:
+                continue
+            line = line.split("-->", 1)[1]
+            in_comment = False
         opening = FENCE.match(line)
         if opening and not (opening.group(1)[0] == "`" and "`" in opening.group(2)):
             fence = (opening.group(1)[0], len(opening.group(1)))
@@ -135,12 +145,6 @@ def paragraphs(text):
                 yield buf
                 buf = []
             continue
-
-        if in_comment:
-            if "-->" not in line:
-                continue
-            line = line.split("-->", 1)[1]
-            in_comment = False
         line = re.sub(r"<!--.*?-->", " ", line)
         if "<!--" in line:
             line = line.split("<!--", 1)[0]
@@ -159,7 +163,6 @@ def paragraphs(text):
             or HEADING.match(line)
             or RULE_LINE.match(line)
             or stripped.startswith("|")
-            or stripped.startswith("{{")
             or stripped.startswith("{%")
         )
         is_item = bool(LIST_MARKER.match(line))
@@ -177,7 +180,9 @@ def paragraphs(text):
 
 
 def clean(segment):
+    segment = LITERAL_ARGUMENT.sub("CODE", segment)
     segment = INLINE_CODE.sub("CODE", segment)
+    segment = TEMPLATE_VARIABLE.sub("CODE", segment)
     segment = LINK.sub(r"\1", segment)
     segment = FOOTNOTE_REF.sub("", segment)
     segment = LINE_BREAK_TAG.sub(BREAK, segment)
@@ -355,6 +360,9 @@ def selftest():
     long_description = " ".join(["값이"] * 20) + " 바뀝니다."
     plain_instruction = " ".join(["파일을"] * 15) + " 연다."
     expect("긴 지시문", rules(long_instruction), ["sentence-length"])
+    for ending in ("열어라.", "여세요."):
+        sample = "전체 결과가 한 화면에 모두 들어오도록 창의 크기를 먼저 충분히 조정한 뒤 목록 맨 마지막 항목을 " + ending
+        expect(ending, rules(sample), ["sentence-length"])
     expect("긴 설명문", rules(long_description), ["sentence-length"])
     expect("기준 안 설명문", rules(" ".join(["값이"] * 19) + " 바뀝니다."), [])
     expect("한다체 지시는 설명문", rules(plain_instruction), [])
@@ -374,6 +382,12 @@ def selftest():
     expect("꺾쇠로 시작", rules("<파일명>이 화면에 보여집니다.\n"), ["double-passive"])
     expect("번호로 시작", rules("#123 이슈가 화면에 보여집니다.\n"), ["double-passive"])
     expect("주석", rules("<!--\n값이 보여집니다.\n-->\n본문입니다.\n"), [])
+    expect("주석 안 펜스", rules("<!--\n```\n-->\n값이 보여집니다."), ["double-passive"])
+    expect("그대로 입력하는 문구", rules('화면에 "값이 보여집니다"라고 입력하세요.'), [])
+    expect("문구 밖 본문", rules('“값이 보여집니다”를 복사하면 결과가 보여집니다.'), ["double-passive"])
+    expect("본문을 인용", rules('작성자는 "값이 보여집니다"라고 설명합니다.'), ["double-passive"])
+    expect("변수로 시작하는 메시지", rules("{{count}}개의 항목이 화면에 보여집니다."), ["double-passive"])
+    expect("변수와 본문", lint("{{ count }}개의 항목을 여세요.")[1], [("instruction", 3)])
     expect("front matter", rules("---\ntitle: " + long_description + "\n---\n본문입니다.\n"), [])
     expect("BOM", rules("﻿---\ntitle: 값이 보여집니다.\n---\n본문입니다.\n"), [])
     expect("가로줄", rules("---\n값이 보여집니다.\n---\n"), ["double-passive"])
