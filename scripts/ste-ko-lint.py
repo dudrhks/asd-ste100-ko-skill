@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """asd-ste100-ko 검사기.
 
-기계로 셀 수 있는 규칙 두 개만 검사한다.
+기계로 셀 수 있는 규칙만 검사한다.
 
 - sentence-length: 지시문은 15어절, 설명문은 20어절을 넘지 않는다.
 - double-passive: "되어지다", "보여지다" 같은 이중 피동을 쓰지 않는다.
+- review-format: `확인 필요:` 줄은 `- "구절": 뜻 / 뜻`이나 `- "구절": … 원문에 없음` 꼴이다.
+- keep-format: `그대로 둠:` 줄은 `그대로 둠: "문장" 이유` 꼴이다.
 
 내용 보존, 강도 표현, 조건의 범위, 모호한 구절은 검사하지 않는다. 위반 0건은
-위 두 규칙에 걸린 문장이 없다는 뜻이고, 다시 쓴 글이 원문과 같은 뜻이라는
+위 규칙에 걸린 문장이 없다는 뜻이고, 다시 쓴 글이 원문과 같은 뜻이라는
 보증이 아니다.
 
 지시문은 문장 끝의 꼴로 가린다. "~하세요", "~해줘", "~하라", "~할 것",
-"~해야 한다"로 끝나는 문장이 지시문이다. "~한다", "~합니다"로 끝나는 지시는
+"~해야 한다", "~하지 마", "~해야 해", "~하면 안 돼", "~ 바람"으로 끝나는 문장이
+지시문이다. "~한다", "~합니다"로 끝나는 지시는
 설명문으로 센다. 그런 글에는 --all-instructions를 쓴다.
 
 종료 코드: 0은 위반이 허용 수 이하, 1은 위반이 허용 수 초과, 2는 입력 오류.
@@ -63,7 +66,11 @@ ABBREVIATIONS = {"e.g", "i.e", "vs", "no", "cf", "fig", "ex", "approx"}
 QUOTE_PARTICLE = re.compile(r"^(?:이?라[는고]|하고|처럼|같은|와 같은)")
 INSTRUCTION_END = re.compile(
     r"(?:세요|십시오|하시오|마시오|으시오|줘|해라|(?<!사)하라|으라|르라|말라|마라|"
-    r"가라|쓰라|[아어여]라|야 한다|야 합니다|야 함|바랍니다|바란다|합시다)$")
+    r"가라|쓰라|[아어여]라|야 한다|야 합니다|야 함|바랍니다|바란다|합시다|"
+    r"지 ?마|지 ?말아|야 ?해|야 ?돼|면 ?안 ?(?:돼|됨|된다|됩니다)|(?<=[가-힣] )(?<![은는이가의한운찬센큰] )바람)$")
+# `확인 필요:` 줄의 앞부분: 따옴표로 감싼 구절과 쌍점
+REVIEW_ITEM = re.compile(r"""^(?:"[^"\n]+"|“[^”\n]+”):\s+(\S.*)$""")
+KEEP_LINE = re.compile(r"""^그대로 둠:\s+(?:"[^\n]+"|“[^\n]+”)\s*[^\s"”]""")
 
 PASSIVE_STEMS = (
     "되어|(?<!선)보여|쓰여|씌어|나뉘어|잊혀|불리워|찢겨|놓여|짜여|바뀌어|읽혀|"
@@ -113,11 +120,12 @@ def strip_front_matter(lines):
     return lines
 
 
-def paragraphs(text):
+def paragraphs(text, notes=None):
     """문단을 낸다. 문단은 (줄 번호, 줄 글) 쌍의 목록이다.
 
     front matter, 코드 블록, 제목, 표, 가로줄, HTML 주석, `확인 필요:` 목록,
-    `그대로 둠:` 줄은 건너뛴다.
+    `그대로 둠:` 줄은 건너뛴다. notes가 목록이면 건너뛴 `확인 필요:` 항목과
+    `그대로 둠:` 줄을 (줄 번호, 종류, 줄 글)로 담는다.
     """
     lines = strip_front_matter(text.lstrip("﻿").splitlines())
     fence = None  # (펜스 문자, 길이)
@@ -155,6 +163,11 @@ def paragraphs(text):
             in_review = True
         elif in_review and stripped and not LIST_MARKER.match(line):
             in_review = False
+        if notes is not None:
+            if in_review and LIST_MARKER.match(line):
+                notes.append((number, "review", LIST_MARKER.sub("", line).strip()))
+            elif stripped.startswith("그대로 둠:"):
+                notes.append((number, "keep", stripped))
 
         skip = (
             not stripped
@@ -218,9 +231,9 @@ def split_sentences(text):
         offset += len(chunk) + 1
 
 
-def sentences(text):
+def sentences(text, notes=None):
     """(줄 번호, 문장) 쌍을 낸다. 한글이 없는 문장은 건너뛴다."""
-    for paragraph in paragraphs(text):
+    for paragraph in paragraphs(text, notes):
         pieces, marks, position, previous = [], [], 0, ""
         for number, segment in paragraph:
             segment = clean(segment)
@@ -260,8 +273,8 @@ def is_instruction(sentence):
 
 def lint(text, max_instruction=MAX_INSTRUCTION, max_description=MAX_DESCRIPTION,
          all_instructions=False):
-    findings, lengths = [], []
-    for line, sentence in sentences(text):
+    findings, lengths, notes = [], [], []
+    for line, sentence in sentences(text, notes):
         size = count_eojeol(sentence)
         instruction = all_instructions or is_instruction(sentence)
         kind = "instruction" if instruction else "description"
@@ -282,6 +295,25 @@ def lint(text, max_instruction=MAX_INSTRUCTION, max_description=MAX_DESCRIPTION,
                 "message": f"이중 피동 \"{match.group(0)}\"",
                 "sentence": sentence,
             })
+    for line, kind, note in notes:
+        if kind == "review":
+            item = REVIEW_ITEM.match(note)
+            body = item.group(1).rstrip(" .") if item else ""
+            if " / " not in body and not body.endswith("원문에 없음"):
+                findings.append({
+                    "rule": "review-format",
+                    "line": line,
+                    "message": '확인 필요 줄의 꼴이 아님 ("구절": 뜻 / 뜻, 또는 "구절": … 원문에 없음)',
+                    "sentence": note,
+                })
+        elif not KEEP_LINE.match(note):
+            findings.append({
+                "rule": "keep-format",
+                "line": line,
+                "message": '그대로 둠 줄의 꼴이 아님 (그대로 둠: "문장" 나누면 잃는 내용)',
+                "sentence": note,
+            })
+    findings.sort(key=lambda finding: finding["line"])
     return findings, lengths
 
 
@@ -337,10 +369,13 @@ def selftest():
     for sentence in ("서버를 재시작하세요.", "빌드를 실행해줘.", "서버를 재시작하세요:",
                      "서버를 재시작하세요!!", "\"서버를 재시작하세요.\"", "우회를 시도하지 말 것.",
                      "4번으로 가라.", "절차를 따르라.", "값을 확인할 것", "토큰을 갱신해야 한다.",
-                     "다시 로그인하시기 바랍니다.", "서버를 다시 시작하십시오."):
+                     "다시 로그인하시기 바랍니다.", "서버를 다시 시작하십시오.",
+                     "이 파일은 올리지 마.", "커밋하지 말아.", "배포 전에 확인해야 해.",
+                     "이 값은 바꾸면 안 돼.", "값을 음수로 두면 안 됩니다.", "결과를 보고 바람."):
         expect(f"지시문 {sentence}", is_instruction(sentence))
     for sentence in ("재시작에는 약 2분이 걸립니다.", "에이전트가 서버를 재시작한다.",
-                     "이 제품에는 하자.", "장소는 사하라.", "값이 바뀔 것입니다."):
+                     "이 제품에는 하자.", "장소는 사하라.", "값이 바뀔 것입니다.",
+                     "작업이 잘 됐어.", "그 일은 내가 해.", "정답은 바람."):
         expect(f"설명문 {sentence}", is_instruction(sentence), False)
 
     text = "서버를 재시작하세요. 재시작에는 약 2분이 걸립니다.\n"
@@ -391,7 +426,23 @@ def selftest():
     expect("front matter", rules("---\ntitle: " + long_description + "\n---\n본문입니다.\n"), [])
     expect("BOM", rules("﻿---\ntitle: 값이 보여집니다.\n---\n본문입니다.\n"), [])
     expect("가로줄", rules("---\n값이 보여집니다.\n---\n"), ["double-passive"])
-    expect("확인 필요", rules("값을 바꿉니다.\n\n확인 필요:\n- \"값\": " + long_description + "\n"), [])
+    expect("확인 필요", rules("값을 바꿉니다.\n\n확인 필요:\n- \"값\": " + long_description
+                             + " / " + long_description + "\n"), [])
+
+    review = "값을 바꿉니다.\n\n확인 필요:\n"
+    for item in ('- "큰 파일": "큰"의 기준이 원문에 없음', '- "실패하면": 빌드가 실패하면 / 테스트가 실패하면',
+                 '- “확인 바랍니다”: 버전을 확인 / 형식을 확인', '1. "끝나면": 재시작이 끝나면 / 모두 끝나면'):
+        expect(f"확인 필요 꼴 {item}", rules(review + item + "\n"), [])
+    for item in ('- "확인 바랍니다": 무엇을 확인하라는 뜻인지 불분명합니다.', "- 실패하면: 빌드 / 테스트",
+                 '- "오래된": 기준이 불분명함'):
+        expect(f"확인 필요 꼴 위반 {item}", rules(review + item + "\n"), ["review-format"])
+    expect("확인 필요 뒤 본문", rules(review + '- "값": 기준이 원문에 없음\n본문이 보여집니다.\n'),
+           ["double-passive"])
+    keep = '그대로 둠: "서버를 재시작하세요." 나누면 범위를 고르게 됨'
+    expect("그대로 둠 꼴", rules("값을 바꿉니다.\n\n" + keep + "\n"), [])
+    expect("그대로 둠 꼴 위반", rules("값을 바꿉니다.\n\n그대로 둠: 첫 문장\n"), ["keep-format"])
+    expect("그대로 둠 이유 없음", rules('그대로 둠: "서버를 재시작하세요."\n'), ["keep-format"])
+    expect("코드 블록 안 확인 필요", rules("```\n확인 필요:\n- 아무 줄\n```\n"), [])
 
     expect("중앙값", median([1, 10]), 5.5)
     expect("90% 지점", percentile(list(range(1, 11)), 0.9), 9)
